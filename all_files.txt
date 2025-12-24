@@ -1,0 +1,1178 @@
+==================== arg_threads.c =====================
+
+/* arg_threads.c */
+#include <pthread.h>
+#include <stdio.h>
+
+void* show(void* p){
+    printf("id %d\n",*(int*)p);
+    return NULL;
+}
+
+int main(){
+    const int N = 5;
+    pthread_t th[N]; int id[N];
+    for(int i=0;i<N;i++){ id[i]=i+1;
+        pthread_create(&th[i],NULL,show,&id[i]); }
+    for(int i=0;i<N;i++) pthread_join(th[i],NULL);
+    return 0;
+}
+
+==================== bidirectional.c =====================
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <string.h>
+
+#define MSG_SIZE 50
+
+void print_diagram_two_way() {
+    printf("\n");
+    printf("     +---------+                +---------+\n");
+    printf("     | Parent  | --- Pipe 1 --> |  Child  |\n");
+    printf("     | Process |                | Process |\n");
+    printf("     |         | <-- Pipe 2 --- |         |\n");
+    printf("     +---------+                +---------+\n");
+    printf("\n");
+}
+
+int main() {
+    int p1[2], p2[2]; // Two pipes for two-way communication
+    pid_t pid;
+    char parent_msg[] = "Hello from parent!";
+    char child_msg[] = "Hi, parent!";
+    char buffer[MSG_SIZE];
+
+    // Create pipe 1 (parent writes, child reads)
+    if (pipe(p1) == -1) {
+        perror("pipe p1");
+        exit(EXIT_FAILURE);
+    }
+
+    // Create pipe 2 (child writes, parent reads)
+    if (pipe(p2) == -1) {
+        perror("pipe p2");
+        exit(EXIT_FAILURE);
+    }
+
+    // Fork a child process
+    pid = fork();
+    if (pid == -1) {
+        perror("fork");
+        exit(EXIT_FAILURE);
+    }
+
+    if (pid > 0) { // Parent process
+        // Close unused pipe ends
+        close(p1[0]); // Parent doesn't read from p1
+        close(p2[1]); // Parent doesn't write to p2
+
+        printf("Parent: Diagram of two-way communication:\n");
+        print_diagram_two_way();
+
+        printf("Parent: Sending message to child...\n");
+        write(p1[1], parent_msg, strlen(parent_msg) + 1);
+        printf("Parent: Waiting for reply from child...\n");
+        read(p2[0], buffer, MSG_SIZE);
+        printf("Parent: Received message: \"%s\"\n", buffer);
+
+        // Close remaining pipe ends
+        close(p1[1]);
+        close(p2[0]);
+        wait(NULL); // Wait for child to exit
+        printf("Parent: Child process finished.\n");
+
+    } else { // Child process
+        // Close unused pipe ends
+        close(p1[1]); // Child doesn't write to p1
+        close(p2[0]); // Child doesn't read from p2
+
+        printf("Child: Waiting for message from parent...\n");
+        read(p1[0], buffer, MSG_SIZE);
+        printf("Child: Received message: \"%s\"\n", buffer);
+
+        printf("Child: Replying to parent...\n");
+        write(p2[1], child_msg, strlen(child_msg) + 1);
+
+        // Close remaining pipe ends
+        close(p1[0]);
+        close(p2[1]);
+        exit(EXIT_SUCCESS);
+    }
+
+    return 0;
+}
+
+==================== brk_demo.c =====================
+
+
+#include <stdio.h>
+#include <unistd.h>
+
+int main() {
+    void *start = sbrk(0);
+    printf("Program break initially at %p\n", start);
+    sbrk(4096);                       /* add 4 KB */
+    printf("Program break after sbrk: %p\n", sbrk(0));
+    return 0;
+}
+
+==================== daemonThread-2.c =====================
+
+#include <stdio.h>
+#include <unistd.h>
+#include <pthread.h>
+
+void* background(void* arg) {
+    while (1) { printf("Daemon running...\n"); sleep(1); }
+    return NULL;
+}
+
+int main() {
+    pthread_t t;
+    pthread_create(&t, NULL, background, NULL);
+    pthread_detach(t); // daemon-like
+    sleep(3); // main exits, background ends
+    // pthread_join(t, NULL);
+    printf("Main thread exits\n");
+    // pthread_join(t,NULL);
+
+    return 0;
+}
+
+==================== detached_joinable.c =====================
+
+/* detached_joinable.c */
+#include <pthread.h>
+#include <stdio.h>
+#include <unistd.h>
+
+void* detached(void* p){ puts("detached");  sleep(1); return NULL; }
+void* joinable(void*  p){ puts("joinable"); sleep(1); return NULL; }
+
+int main(){
+    pthread_t t1,t2;
+    pthread_create(&t1,NULL,detached,NULL);
+    pthread_detach(t1);                    /* daemon-like */
+    pthread_create(&t2,NULL,joinable,NULL);
+    pthread_join(t2,NULL);
+    puts("main exit");
+    return 0;
+}
+
+==================== exec_demo.c =====================
+
+/* exec_demo.c */
+#include <stdio.h>
+#include <unistd.h>
+
+int main() {
+    printf("About to run `ls -l` via execvp …\n");
+    char *args[] = {"ls", "-l", NULL};
+    execvp("ls", args);           /* only runs this line on success */
+    perror("execvp failed");      /* reached only if exec fails */
+    return 1;
+}
+
+==================== fcfs-simple.c =====================
+
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Process {
+    int pid;
+    int arrival;
+    int burst;
+    int waiting;
+    int turnAround;
+} PCB;
+
+typedef struct Node {
+    PCB *job;
+    struct Node *next;
+} Node;
+
+static Node *front = NULL, *rear = NULL;
+
+static void enqueue(PCB *p)
+{
+    Node *n = malloc(sizeof *n);
+    if (!n) { perror("malloc"); exit(EXIT_FAILURE); }
+    n->job  = p;
+    n->next = NULL;
+
+    if (!front) front = rear = n;
+    else        rear = rear->next = n;
+}
+
+static PCB *dequeue(void)
+{
+    if (!front) return NULL;
+    Node *tmp = front;
+    PCB  *ret = tmp->job;
+    front = front->next;
+    if (!front) rear = NULL;
+    free(tmp);
+    return ret;
+}
+
+static int cmpArrival(const void *a, const void *b)
+{
+    return ((const PCB *)a)->arrival - ((const PCB *)b)->arrival;
+}
+
+static void fcfs(PCB p[], int n)
+{
+    qsort(p, n, sizeof(PCB), cmpArrival);
+
+    int clock = 0;
+    int idx   = 0;
+    int totalW = 0, totalT = 0;
+
+    while (idx < n || front) {
+        while (idx < n && p[idx].arrival <= clock)
+            enqueue(&p[idx++]);
+
+        if (!front) { clock = p[idx].arrival; continue; }
+
+        PCB *cur = dequeue();
+        cur->waiting    = clock - cur->arrival;
+        cur->turnAround = cur->waiting + cur->burst;
+
+        totalW += cur->waiting;
+        totalT += cur->turnAround;
+
+        clock  += cur->burst;
+    }
+
+    puts("\nPID  Arr  Burst  Wait  Turn");
+    for (int i = 0; i < n; i++)
+        printf("%3d  %4d  %5d  %4d  %4d\n",
+               p[i].pid, p[i].arrival, p[i].burst,
+               p[i].waiting, p[i].turnAround);
+
+    printf("\nAverage waiting time   = %.2f ms",
+           (double)totalW / n);
+    printf("\nAverage turnaround time= %.2f ms\n",
+           (double)totalT / n);
+}
+
+int main(void)
+{
+    PCB jobs[] = {
+        {1, 0, 5},
+        {2, 2, 3},
+        {3, 4, 2},
+        {4, 6, 8}
+    };
+    int n = sizeof jobs / sizeof jobs[0];
+
+    fcfs(jobs, n);
+    return 0;
+}
+
+==================== fcfs.c =====================
+
+#include<stdio.h>
+#include<unistd.h>
+
+
+int main(){
+
+	int n;
+	printf("Enter number of porcesses:");
+	scanf("%d",&n);
+	
+	int at[n],bt[n],ct[n],tat[n],wt[n],a_tat = 0,a_wt = 0;
+
+	printf("Enter Arrival, Burst Times:\n");
+	
+	for(int i = 0; i < n; i ++){
+		
+		printf("Enter Arrival, Burst: ");
+		scanf("%d %d", &at[i],&bt[i]);
+	}
+
+
+	for(int i = 0; i < n - 1; i ++){
+		for(int j = 0; j < n - i - 1; j ++){
+			if(at[j] > at[j + 1]){
+				int temp = at[j];
+				at[j] = at[j + 1];
+				at[j + 1] = temp;
+				
+				temp = bt[j];
+				bt[j] = bt[j + 1];
+				bt[j + 1] = temp;
+			}
+		}
+	}
+
+	
+	ct[0] = at[0] + bt[0];
+	tat[0] = ct[0] - at[0];
+	wt[0] = tat[0] - bt[0];
+	a_tat += tat[0];
+	a_wt += wt[0];
+	
+	for(int i = 1; i < n ; i ++){
+
+		if( at[i] > ct[i - 1]){
+			ct[i]  = at[i] + bt[i];
+		}
+		else{
+			ct[i] = ct[i - 1] +  bt[i];
+		}
+
+		tat[i] = ct[i] - at[i];
+		wt[i] = tat[i] - bt[i];
+		a_tat += tat[i];
+		a_wt += wt[i];
+	}
+	for(int i = 0; i < n; i ++){
+
+		printf(" %d, %d, %d, %d, %d\n", at[i], bt[i], ct[i], tat[i], wt[i]);
+	}
+	
+	printf("Sum TAT: %d\n", a_tat);
+printf("Sum WT: %d\n", a_wt);
+
+	printf("Average tat: %.2f\n",(double) a_tat/n);
+	printf("Average wt: %.2f\n ",(double) a_wt/n);
+	
+
+	return 0;
+
+}
+
+==================== fork_demo.c =====================
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(void) {
+    pid_t pid = fork();
+    if (pid < 0) { perror("fork"); return 1; }
+
+    if (pid == 0) {                       /* child */
+        printf("Child PID=%d UID=%d\n", getpid(), getuid());
+        size_t sz = 50 * 1024 * 1024;     /* 50 MB */
+        char *mem = malloc(sz);
+        if (!mem) { perror("malloc"); return 1; }
+        memset(mem, 1, sz);               /* touch pages */
+        sleep(2);  /* time to inspect /proc/<pid>/status */
+        free(mem);
+        exit(42);
+    }
+
+    printf("Parent %d created child %d\n", getpid(), pid);
+    int st; wait(&st);
+    if (WIFEXITED(st))
+        printf("Child exit status %d\n", WEXITSTATUS(st));
+    return 0;
+}
+
+==================== joinThread-3.c =====================
+
+#include <stdio.h>
+#include <pthread.h>
+#include <unistd.h>
+
+void* worker(void* arg) {
+    sleep(2);
+    printf("Worker done\n");
+    return NULL;
+}
+
+int main() {
+    pthread_t t;
+    pthread_create(&t, NULL, worker, NULL);
+    // pthread_join(t, NULL); // with join -> waits
+    printf("Main may exit before worker!\n");
+    pthread_join(t, NULL); 
+    return 0;
+}
+
+==================== join_demo.c =====================
+
+/* join_demo.c */
+#include <pthread.h>
+#include <stdio.h>
+
+void* work(void* p){
+    printf("thread %d\n",*(int*)p);
+    return NULL;
+}
+
+int main(){
+    pthread_t a,b; int x=1,y=2;
+    pthread_create(&a,NULL,work,&x);
+    pthread_create(&b,NULL,work,&y);
+    pthread_join(a,NULL);
+    pthread_join(b,NULL);
+    puts("both done");
+    return 0;
+}
+
+==================== multiThread.c =====================
+
+#include<stdio.h>
+#include<unistd.h>
+#include<pthread.h>
+
+int first(){
+    int i;
+
+    for(i = 0;; i ++){
+        printf("\nFirst: %d", i);
+        sleep(1);
+    }
+    return 0;
+}
+int main(){
+    pthread_t th; // declared thread
+    int i;
+    pthread_create(&th, 0, (void*) &first, NULL);
+   
+
+    for(i = 0;; i ++){
+        printf("\nMain: %d", i);
+        sleep(1);
+    }
+    pthread_join(th, NULL);
+    return 0;
+}
+==================== nice_demo.c =====================
+
+/* nice_demo.c */
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/resource.h>
+
+int main() {
+    int old = getpriority(PRIO_PROCESS, 0);
+    int new = nice(5);               /* increase niceness (= lower priority) */
+    printf("Old nice=%d, new nice=%d\n", old, new);
+    printf("Sleeping 5 s …\n");
+    sleep(5);
+    return 0;
+}
+
+==================== noDaemonThread-5.c =====================
+
+#include <stdio.h>
+#include <unistd.h>
+#include <pthread.h>
+
+void* background(void* arg) {
+    for (int i = 0; i < 5; i++) {   // finite loop
+        printf("Background running... %d\n", i+1);
+        sleep(1);
+    }
+    printf("Background thread exits\n");
+    return NULL;
+}
+
+int main() {
+    pthread_t t;
+    pthread_create(&t, NULL, background, NULL);
+
+    // Wait for the background thread (normal thread behavior)
+    pthread_join(t, NULL);
+
+    printf("Main thread exits\n");
+    return 0;
+}
+
+==================== parameterPassingThread-4.c =====================
+
+#include <stdio.h>
+#include <pthread.h>
+
+void* download(void* arg) {
+    char* url = (char*)arg;
+    printf("Downloading from %s\n", url);
+    return NULL;
+}
+
+int main() {
+    pthread_t t;
+    char* url = "http://example.com/image.jpg";
+    pthread_create(&t, NULL, download, url);
+    pthread_join(t, NULL);
+    return 0;
+}
+
+==================== proc_alloc.c =====================
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static void print_mem(pid_t pid) {              /* show VmPeak / VmSize / VmRSS */
+    char path[64], line[256];
+    snprintf(path, sizeof(path), "/proc/%d/status", pid);
+    FILE *f = fopen(path, "r");
+    if (!f) { perror("status"); return; }
+    printf("--Memory status for PID %d --\n", pid);
+    while (fgets(line, sizeof line, f))
+        if (!strncmp(line,"VmP",3) || !strncmp(line,"VmS",3) || !strncmp(line,"VmR",3))
+            fputs(line, stdout);
+    fclose(f);
+}
+
+int main(void) {
+    pid_t pid = fork();
+    if (pid < 0) { perror("fork"); return 1; }
+
+    if (pid == 0) {                              /* child */
+        printf("Child process (PID: %d) started.\n", getpid());
+        size_t size = 50 * 1024 * 1024;          /* 50 MB */
+        char *mem = malloc(size);
+        if (!mem) { perror("malloc"); return 1; }
+        memset(mem, 1, size);                    /* touch pages */
+        printf("Child process (PID: %d) allocated 50 MB and initialized it.\n", getpid());
+        print_mem(getpid());
+        printf("Child process finished.\n");
+        free(mem);
+        return 0;
+    }
+
+    printf("Parent process (PID: %d) forked child with PID: %d.\n", getpid(), pid);
+    wait(NULL);                                  /* wait for child */
+    return 0;
+}
+
+==================== setuid_demo.c =====================
+
+/* setuid_demo.c */
+#include <stdio.h>
+#include <unistd.h>
+
+int main() {
+    printf("Before: UID=%d\n", getuid());
+    if (setuid(1000) == -1) { perror("setuid"); return 1; }
+    printf("After: UID=%d\n", getuid());
+    return 0;
+}
+
+==================== singleThread.c =====================
+
+#include<stdio.h>
+#include<unistd.h>
+int first(){
+    int i;
+    for(i = 0;i < 5;i ++){
+        printf("\nFirst: %d",i);
+        sleep(1);
+    }
+    return 0;
+}
+int main(){
+    int i;
+    first();
+    
+    for(i = 0; i < 5; i ++){
+        printf("\nMain: %d", i);
+        sleep(1);
+    }
+    return 0;
+}
+==================== sjf.c =====================
+
+#include<stdio.h>
+#include<unistd.h>
+
+
+int main(){
+
+	int n;
+	printf("Enter number of porcesses:");
+	scanf("%d",&n);
+	
+	int at[n],bt[n],ct[n],tat[n],wt[n],a_tat = 0,a_wt = 0, completed[n];
+
+	printf("Enter Arrival, Burst Times:\n");
+	
+	for(int i = 0; i < n; i ++){
+		
+		printf("Enter Arrival, Burst: ");
+		scanf("%d %d", &at[i],&bt[i]);
+        completed[i] = 0;
+	}
+
+
+	// for(int i = 0; i < n - 1; i ++){
+	// 	for(int j = 0; j < n - i - 1; j ++){
+	// 		if(bt[j] > bt[j + 1]){
+				
+	// 			int temp = bt[j];
+	// 			bt[j] = bt[j + 1];
+	// 			bt[j + 1] = temp;
+                
+    //             temp = at[j];
+	// 			at[j] = at[j + 1];
+	// 			at[j + 1] = temp;
+	// 		}
+	// 	}
+	// }
+
+    int time = 0;
+    int completed = 0;
+
+    while(completed < n){
+        int idx = -1;
+        int min_bt = 1e9;
+        for(int i = 0; i < n; i ++){
+            if(!completed[i] && at[i] <= time){
+                if(bt[i] < min_bt){
+                    min_bt = bt[i];
+                    idx = i;
+                }
+            }
+        }
+        if(idx 
+        
+        )
+    }
+
+	
+	ct[0] = at[0] + bt[0];
+                
+                for(int j = 0; j < n; j ++){
+
+                }
+            })
+        }
+    }
+
+	
+	ct[0] = at[0] + bt[0];
+	tat[0] = ct[0] - at[0];
+	wt[0] = tat[0] - bt[0];
+	a_tat += tat[0];
+	a_wt += wt[0];
+	
+	for(int i = 1; i < n ; i ++){
+
+		if( at[i] > ct[i - 1]){
+			ct[i]  = at[i] + bt[i];
+		}
+		else{
+			ct[i] = ct[i - 1] +  bt[i];
+		}
+
+		tat[i] = ct[i] - at[i];
+		wt[i] = tat[i] - bt[i];
+		a_tat += tat[i];
+		a_wt += wt[i];
+	}
+	for(int i = 0; i < n; i ++){
+
+		printf(" %d, %d, %d, %d, %d\n", at[i], bt[i], ct[i], tat[i], wt[i]);
+	}
+	
+	printf("Sum TAT: %d\n", a_tat);
+printf("Sum WT: %d\n", a_wt);
+
+	printf("Average tat: %.2f\n",(double) a_tat/n);
+	printf("Average wt: %.2f\n ",(double) a_wt/n);
+	
+
+	return 0;
+
+}
+
+==================== startingThread-1.c =====================
+
+#include <stdio.h>
+#include <pthread.h>
+
+void* func1(void* arg) { printf("Hello from thread 1\n"); return NULL; }
+void* func2(void* arg) { printf("Hello from thread 2\n"); return NULL; }
+
+int main() {
+    pthread_t t1, t2;
+    pthread_create(&t1, NULL, func1, NULL);
+    pthread_create(&t2, NULL, func2, NULL);
+    pthread_join(t1, NULL);
+    pthread_join(t2, NULL);
+    return 0;
+}
+
+==================== test.c =====================
+
+#include <stdio.h>
+#include <unistd.h>
+#include <pthread.h>
+
+void* background(void* arg) {
+    for (int i = 0; i < 5; i++) {
+        printf("Background running... %d\n", i+1);
+        sleep(1);
+    }
+    printf("Background thread exits\n");
+    return NULL;
+}
+int main() {
+    pthread_t t;
+    pthread_create(&t, NULL, background, NULL);
+
+    sleep(2);
+    printf("Main thread exits\n");
+    return 0;   // process ends, background killed
+}
+
+==================== thread_creation.c =====================
+
+/* tiny_threads.c */
+#include <pthread.h>
+#include <stdio.h>
+
+void *say_hi(void *_) { // Thread entry: ignore argument
+    puts("Hi from a thread!");
+    return NULL;
+}
+
+int main(void) {
+    pthread_t tid;      // Thread handle
+
+    pthread_create(&tid, NULL, say_hi, NULL);// start the thread
+
+    pthread_join(tid, NULL); // wait for it to finish
+    puts("Back in main.");
+    return 0;
+}
+
+==================== unidirectional.c =====================
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <string.h>
+
+#define MSG_SIZE 50
+
+void print_diagram_one_way() {
+    printf("\n");
+    printf("     +---------+         +---------+\n");
+    printf("     | Parent  | --pipe->|  Child  |\n");
+    printf("     +---------+         +---------+\n");
+    printf("          |                  ^\n");
+    printf("     write fd[1]        read fd[0]\n");
+    printf("\n");
+}
+
+int main() {
+    int fd[2];
+    pid_t pid;
+    char message[] = "Hello from parent (unidirectional)!";
+    char buffer[MSG_SIZE];
+
+    if (pipe(fd) == -1) {
+        perror("pipe");
+        exit(EXIT_FAILURE);
+    }
+
+    pid = fork();
+    if (pid < 0) {
+        perror("fork");
+        exit(EXIT_FAILURE);
+    }
+
+    if (pid > 0) {
+        // Parent process: write
+        close(fd[0]); // Close unused read end
+        printf("Parent: Diagram of unidirectional communication:\n");
+        print_diagram_one_way();
+
+        printf("Parent: Sending message to child...\n");
+        write(fd[1], message, strlen(message) + 1);
+        close(fd[1]); // Close write end after sending
+        wait(NULL);
+        printf("Parent: Child process finished.\n");
+
+    } else {
+        // Child process: read
+        close(fd[1]); // Close unused write end
+        printf("Child: Waiting for message from parent...\n");
+        read(fd[0], buffer, MSG_SIZE);
+        printf("Child: Received message: \"%s\"\n", buffer);
+        close(fd[0]); // Close read end after reading
+        exit(EXIT_SUCCESS);
+    }
+
+    return 0;
+}
+
+==================== fcfs.cpp =====================
+
+#include <iostream>
+#include <queue>
+#include <vector>
+using namespace std;
+struct Job { int id, at, bt, ct, wt, tat; };
+
+int main() {
+    std::queue<Job> q;                     // static FCFS workload
+    q.push({1,0,5}); q.push({2,1,3});
+    q.push({3,2,8}); q.push({4,3,6});
+
+    int clk = 0; std::vector<Job> done;
+    while (!q.empty()) {                   // FCFS execution order
+        Job j = q.front(); q.pop();
+        if (clk < j.at) clk = j.at;        // CPU idle gap
+        j.ct  = clk + j.bt;
+        j.tat = j.ct - j.at;
+        j.wt  = j.tat - j.bt;
+        clk   = j.ct;
+        done.push_back(j);
+    }
+
+ 
+    auto pad = [](int prev,int cur){   
+        if (prev<10 && cur>=10)       
+           std::cout<<"   "<<cur;
+        else if (prev>=10 && cur<10)  
+           std::cout<<"  "<<cur;
+        else                          
+           std::cout<<(cur<10? "   ":"  ")<<cur;
+        return cur;
+    };
+
+    cout << "Job  AT  BT  CT  WT TAT\n";
+    double totalWT=0, totalTAT=0;
+    for (auto &j:done){
+        int p=-1;
+        cout << 'P'<<j.id;
+        p=pad(p,j.at); p=pad(p,j.bt); p=pad(p,j.ct); p=pad(p,j.wt);
+        pad(p,j.tat); cout<<'\n';
+
+        totalWT  += j.wt;
+        totalTAT += j.tat;
+    }
+
+    cout << "\nAverage Waiting Time = "  << totalWT / done.size();
+    cout << "\nAverage Turnaround Time = " 
+         << totalTAT / done.size() << "\n";
+
+    /* ----- ASCII Gantt chart ----- */
+    std::cout << "\nGantt Chart:\n ";
+    for (auto &j:done){ for(int i=0;i<j.bt;++i) std::cout<<"--"; std::cout<<' '; }
+
+    std::cout << "\n|";
+    for (auto &j:done){
+        for(int i=0;i<j.bt-1;++i) std::cout<<' ';
+        std::cout << 'P'<<j.id;
+        for(int i=0;i<j.bt-1;++i) std::cout<<' ';
+        std::cout<<'|';
+    }
+
+    std::cout << "\n ";
+    for (auto &j:done){ for(int i=0;i<j.bt;++i) std::cout<<"--"; std::cout<<' '; }
+    std::cout<<'\n';
+
+    int time=0;
+    std::cout<<time;
+    for (auto &j:done){
+        time+=j.bt;
+        for(int i=0;i<j.bt*2-1;++i) std::cout<<' ';
+        std::cout<<time;
+    }
+    std::cout<<'\n';
+}
+
+==================== rr.cpp =====================
+
+#include <iostream>
+#include <vector>
+#include <queue>
+#include <algorithm>
+using namespace std;
+
+struct Job { int id, at, bt, ct, wt, tat, rt; };
+
+auto pad = [](int prev,int cur){
+    if (prev<10 && cur>=10) cout<<"   "<<cur;
+    else if (prev>=10 && cur<10) cout<<"  "<<cur;
+    else cout<<(cur<10? "   ":"  ")<<cur;
+    return cur;
+};
+
+int main() {
+    vector<Job> job = {{1,0,5},{2,1,3},{3,2,8},{4,3,6}};
+    int tq = 2;   // time quantum
+
+    // initialize remaining times
+    for (auto &j:job) j.rt = j.bt;
+
+    int clk = 0, doneCnt = 0;
+    queue<int> q;
+    vector<int> used(job.size(),0);
+    vector<pair<int,int>> gantt; // (jobId, execTime)
+
+    // push first arrival
+    q.push(0); used[0]=1;
+
+    while (!q.empty()) {
+        int idx = q.front(); q.pop();
+        Job &j = job[idx];
+
+        // CPU executes this slice
+        int exec = min(tq, j.rt);
+        clk = max(clk, j.at) + exec;
+        j.rt -= exec;
+        gantt.push_back({j.id, exec});
+
+        // enqueue new arrivals
+        for (int i=0;i<job.size();++i)
+            if (!used[i] && job[i].at <= clk) {
+                q.push(i); used[i]=1;
+            }
+
+        // if not finished, re-enqueue
+        if (j.rt > 0) q.push(idx);
+        else {
+            j.ct  = clk;
+            j.tat = j.ct - j.at;
+            j.wt  = j.tat - j.bt;
+            doneCnt++;
+        }
+    }
+
+    /* -------------------- results table ---------------------------- */
+    cout << "Job  AT  BT  CT  WT TAT\n";
+    double totalWT=0, totalTAT=0;
+    for (auto &j:job){
+        int p=-1;
+        cout << 'P'<<j.id;
+        p=pad(p,j.at); p=pad(p,j.bt); p=pad(p,j.ct); p=pad(p,j.wt);
+        pad(p,j.tat); cout<<'\n';
+
+        totalWT  += j.wt;
+        totalTAT += j.tat;
+    }
+
+    cout << "\nAverage Waiting Time = "  << totalWT / job.size();
+    cout << "\nAverage Turnaround Time = " << totalTAT / job.size() << "\n";
+
+    /* --------------------- Gantt chart ----------------------------- */
+    cout << "\nGantt Chart:\n ";
+    for (auto &g:gantt){ for(int i=0;i<g.second;++i) cout<<"--"; cout<<' '; }
+
+    cout << "\n|";
+    for (auto &g:gantt){
+        for(int i=0;i<g.second-1;++i) cout<<' ';
+        cout << 'P'<<g.first;
+        for(int i=0;i<g.second-1;++i) cout<<' ';
+        cout<<'|';
+    }
+
+    cout << "\n ";
+    for (auto &g:gantt){ for(int i=0;i<g.second;++i) cout<<"--"; cout<<' '; }
+    cout << '\n';
+
+    int t=0;
+    cout<<t;
+    for (auto &g:gantt){
+        t+=g.second;
+        for(int i=0;i<g.second*2-1;++i) cout<<' ';
+        cout<<t;
+    }
+    cout<<'\n';
+}
+
+==================== sjf.cpp =====================
+
+#include <iostream>
+#include <vector>
+#include <algorithm>
+
+using namespace std;                 // avoid std:: prefixes
+
+struct Job { int id, at, bt, ct, wt, tat; };
+
+/* ---------- helper: spacing rule (3 blanks for 1-digit, 2 for 2-digit)
+   if previous value was single-digit and current is double-digit,
+   still print 3 blanks so all digits stay in their columns.            */
+auto pad = [](int prev,int cur){
+    if (prev<10 && cur>=10) cout<<"   "<<cur;
+    else if (prev>=10 && cur<10) cout<<"  "<<cur;
+    else cout<<(cur<10? "   ":"  ")<<cur;
+    return cur;
+};
+
+int main() {
+    /* static workload: id, arrival, burst ---------------------------- */
+    vector<Job> job = {{1,0,5},{2,1,3},{3,2,8},{4,3,6}};
+
+    /* -------- non-pre-emptive Shortest-Job-First scheduling --------- */
+    int clk = 0, doneCnt = 0;
+    vector<Job> done;
+    vector<int>  used(job.size(),0);
+
+    while (doneCnt < (int)job.size()) {
+        int idx = -1, minBt = 1e9;
+        for (int i=0;i<(int)job.size();++i)
+            if (!used[i] && job[i].at <= clk && job[i].bt < minBt)
+                minBt = job[i].bt, idx = i;
+
+        if (idx == -1) { ++clk; continue; }     // CPU idle
+        Job &j = job[idx];
+        j.ct  = clk + j.bt;
+        j.tat = j.ct - j.at;
+        j.wt  = j.tat - j.bt;
+        clk   = j.ct;
+        used[idx] = 1;  done.push_back(j); ++doneCnt;
+    }
+
+    /* -------------------- results table ---------------------------- */
+    cout << "Job  AT  BT  CT  WT TAT\n";
+    double totalWT=0, totalTAT=0;
+    for (auto &j:done){
+        int p=-1;
+        cout << 'P'<<j.id;
+        p=pad(p,j.at); p=pad(p,j.bt); p=pad(p,j.ct); p=pad(p,j.wt);
+        pad(p,j.tat); cout<<'\n';
+
+        totalWT  += j.wt;
+        totalTAT += j.tat;
+    }
+
+    cout << "\nAverage Waiting Time = "  << totalWT / done.size();
+    cout << "\nAverage Turnaround Time = " 
+         << totalTAT / done.size() << "\n";
+    /* --------------------- Gantt chart ----------------------------- */
+    cout << "\nGantt Chart:\n ";
+    for (auto &j:done){ for(int i=0;i<j.bt;++i) cout<<"--"; cout<<' '; }
+
+    cout << "\n|";
+    for (auto &j:done){
+        for(int i=0;i<j.bt-1;++i) cout<<' ';
+        cout << 'P'<<j.id;
+        for(int i=0;i<j.bt-1;++i) cout<<' ';
+        cout<<'|';
+    }
+
+    cout << "\n ";
+    for (auto &j:done){ for(int i=0;i<j.bt;++i) cout<<"--"; cout<<' '; }
+    cout << '\n';
+
+    int t=0;                        // time labels
+    cout<<t;
+    for (auto &j:done){
+        t+=j.bt;
+        for(int i=0;i<j.bt*2-1;++i) cout<<' ';
+        cout<<t;
+    }
+    cout<<'\n';
+}
+
+==================== armstrong.sh =====================
+
+#!/bin/bash
+
+read -p "Enter a number: " num
+n=$num
+sum=0
+
+while [ $n -gt 0 ]
+do
+    digit=$((n % 10))
+    sum=$((sum + digit * digit * digit))
+    n=$((n / 10))
+done
+
+if [ $sum -eq $num ]; then
+    echo "$num is an Armstrong number."
+else
+    echo "$num is not an Armstrong number."
+fi
+
+
+==================== factorial.sh =====================
+
+#!/bin/bash
+read -p "Enter a number: " n
+fact=1
+for (( i=1; i<=n; i++ ))
+do
+  fact=$((fact * i))
+done
+echo "Factorial of $n is $fact"
+
+
+==================== fibonacci.sh =====================
+
+#!/bin/bash
+
+read -p "Enter the number of terms: " n
+
+a=0
+b=1
+
+echo "Fibonacci Series up to $n terms:"
+
+for (( i=0; i<n; i++ ))
+do
+    echo -n "$a "
+    fn=$((a + b))
+    a=$b
+    b=$fn
+done
+
+echo
+
+
+==================== palindrome.sh =====================
+
+#!/bin/bash
+
+read -p "Enter a string or number: " input
+rev=$(echo "$input" | rev)
+
+if [ "$input" = "$rev" ]; then
+    echo "$input is a palindrome."
+else
+    echo "$input is not a palindrome."
+fi
+
+
+==================== prime.sh =====================
+
+#!/bin/bash
+
+read -p "Enter a number: " num
+
+if [ $num -le 1 ]; then
+    echo "$num is not a prime number."
+    exit
+fi
+
+is_prime=1  # assume prime
+
+for (( i=2; i*i<=num; i++ ))
+do
+    if [ $((num % i)) -eq 0 ]; then
+        is_prime=0
+        break
+    fi
+done
+
+if [ $is_prime -eq 1 ]; then
+    echo "$num is a prime number."
+else
+    echo "$num is not a prime number."
+fi
+
+
